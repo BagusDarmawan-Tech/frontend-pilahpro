@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Dashboard — PlastikPro</title>
+  <link rel="stylesheet" href="../css/style.css"/>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    .chart-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:24px; }
+    .chart-wrap { position:relative; height:260px; }
+    @media(max-width:768px){ .chart-grid{ grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+<div id="sidebarContainer"></div>
+
+<div class="main">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="hamburger" onclick="openSidebar()">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+      <span class="topbar-title">Dashboard</span>
+    </div>
+    <span id="topbarDate" style="font-size:12px;color:var(--text-muted)"></span>
+  </header>
+
+  <div class="page-content">
+    <!-- STAT CARDS -->
+    <div id="statGridContainer">
+      <div class="stat-grid">
+        <div class="stat-card"><div class="loading"><div class="spinner"></div></div></div>
+        <div class="stat-card"><div class="loading"><div class="spinner"></div></div></div>
+        <div class="stat-card"><div class="loading"><div class="spinner"></div></div></div>
+        <div class="stat-card"><div class="loading"><div class="spinner"></div></div></div>
+      </div>
+    </div>
+
+    <!-- CHARTS -->
+    <div class="chart-grid">
+      <div class="card">
+        <div class="card-header"><span class="card-title">Penjualan vs Pembelian</span></div>
+        <div class="chart-wrap"><canvas id="chartSalePurchase"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">Berat Produk (kg)</span></div>
+        <div class="chart-wrap"><canvas id="chartWeight"></canvas></div>
+      </div>
+    </div>
+
+    <!-- RECENT BATCHES -->
+    <div class="card" style="margin-bottom: 24px;">
+      <div class="card-header">
+        <span class="card-title">Kinerja Batch / Pembelian Terbaru</span>
+        <a href="/pages/purchase-orders.html" class="btn btn-secondary btn-sm">Lihat Semua</a>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>No. Order</th>
+              <th>Tanggal</th>
+              <th>Total Beli</th>
+              <th>Total Jual</th>
+              <th>Beban</th>
+              <th>Laba Bersih (Net Profit)</th>
+              <th>Penyusutan (kg)</th>
+            </tr>
+          </thead>
+          <tbody id="recentOrders">
+            <tr><td colspan="7" class="loading"><div class="spinner" style="margin:0 auto"></div></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card-footer" id="paginationControls" style="display:flex; justify-content:space-between; align-items:center; padding: 12px 16px; border-top:1px solid var(--border)">
+        <button id="btnPrev" class="btn btn-secondary btn-sm" onclick="changePage(-1)">Sebelumnya</button>
+        <span id="pageInfo" style="font-size:13px; color:var(--text-muted)">Halaman 1 dari 1</span>
+        <button id="btnNext" class="btn btn-secondary btn-sm" onclick="changePage(1)">Selanjutnya</button>
+      </div>
+    </div>
+
+    <!-- PARTNERS -->
+    <div class="chart-grid" style="margin-bottom: 24px;">
+      <div class="card">
+        <div class="card-header"><span class="card-title">Supplier Teratas (Top 5)</span></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Nama Supplier</th><th>Total Berat (kg)</th><th>Total Transaksi</th></tr></thead>
+            <tbody id="topSuppliers"><tr><td colspan="3" class="loading"><div class="spinner"></div></td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-title">Buyer Teratas (Top 5)</span></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Nama Buyer</th><th>Total Nilai Penjualan</th></tr></thead>
+            <tbody id="topBuyers"><tr><td colspan="2" class="loading"><div class="spinner"></div></td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="../js/config.js"></script>
+<script src="../js/auth.js"></script>
+<script>
+  loadSidebar('dashboard');
+
+  // date
+  document.getElementById('topbarDate').textContent =
+    new Date().toLocaleDateString('id-ID', { weekday:'long', day:'2-digit', month:'long', year:'numeric' });
+
+  const MONTHS = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+
+  let allBatches = [];
+  let currentPage = 1;
+  const perPage = 5;
+
+  async function loadDashboard() {
+    try {
+      const [finRes, batchRes, partnerRes] = await Promise.all([
+        $get(API.reportsFinancialSummary),
+        $get(API.reportsBatchProfitability),
+        $get(API.reportsPartnerPerformance)
+      ]);
+
+      const finData = finRes?.data || { 
+        total_sales_revenue: 0, total_purchases_cost: 0, total_expenses_sales: 0,
+        total_trading_revenue: 0, total_expenses_trading: 0,
+        gross_revenue: 0, net_profit: 0 
+      };
+      allBatches = batchRes?.data || [];
+      const partners = partnerRes?.data || { top_suppliers: [], top_buyers: [] };
+
+      // Ensure batches are sorted descending by date
+      allBatches.sort((a, b) => new Date(b.date_purchase_order) - new Date(a.date_purchase_order));
+
+      renderStats(finData);
+      renderRecentOrders();
+      renderPartners(partners);
+
+      // Build chart from batches data
+      const monthlySales = Array(12).fill(0);
+      const monthlyPurchases = Array(12).fill(0);
+      const weights = Array(12).fill(0);
+
+      allBatches.forEach(b => {
+        if (!b.date_purchase_order) return;
+        const m = new Date(b.date_purchase_order).getMonth();
+        monthlySales[m] += Number(b.total_pendapatan_jual || 0);
+        monthlyPurchases[m] += Number(b.total_biaya_beli || 0);
+        weights[m] += Number(b.total_berat_beli || 0);
+      });
+
+      const curMonth = new Date().getMonth();
+      const chartData = {
+        labels: MONTHS.slice(0, curMonth + 1),
+        sales: monthlySales.slice(0, curMonth + 1),
+        purchases: monthlyPurchases.slice(0, curMonth + 1),
+        weights: weights.slice(0, curMonth + 1)
+      };
+
+      renderCharts(chartData);
+
+    } catch (e) {
+      toast('Gagal memuat dashboard', 'error');
+    }
+  }
+
+  function renderStats(s) {
+    document.getElementById('statGridContainer').innerHTML = `
+      <div class="nav-label" style="margin-bottom:12px; font-weight:700; color:var(--accent)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line></svg>
+        RINGKASAN PENJUALAN PRODUK
+      </div>
+      <div class="stat-grid" style="margin-bottom:32px">
+        <div class="stat-card">
+          <div class="stat-label">Omset Penjualan</div>
+          <div class="stat-value" style="color:var(--accent)">${formatRupiah(s.total_sales_revenue)}</div>
+          <div class="stat-sub">Total Pendapatan Jual</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">HPP / Pembelian</div>
+          <div class="stat-value" style="color:var(--accent2)">${formatRupiah(s.total_purchases_cost)}</div>
+          <div class="stat-sub">Biaya Beli Material</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Beban Operasional</div>
+          <div class="stat-value" style="color:var(--warning)">${formatRupiah(s.total_expenses_sales)}</div>
+          <div class="stat-sub">Terkait PO & Penjualan</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Laba Penjualan</div>
+          <div class="stat-value" style="color:var(--success); font-weight:700;">
+            ${formatRupiah(s.total_sales_revenue - s.total_purchases_cost - s.total_expenses_sales)}
+          </div>
+          <div class="stat-sub">Net Profit Penjualan</div>
+        </div>
+      </div>
+
+      <div class="nav-label" style="margin-bottom:12px; font-weight:700; color:var(--warning)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+        RINGKASAN TRADING (JUAL LEMPAR)
+      </div>
+      <div class="stat-grid" style="margin-bottom:32px">
+        <div class="stat-card">
+          <div class="stat-label">Omset Trading</div>
+          <div class="stat-value" style="color:var(--warning)">${formatRupiah(s.total_trading_revenue)}</div>
+          <div class="stat-sub">Total Pendapatan Trading</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Beban Trading</div>
+          <div class="stat-value" style="color:var(--danger)">${formatRupiah(s.total_expenses_trading)}</div>
+          <div class="stat-sub">Biaya Terkait Trading</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Laba Trading</div>
+          <div class="stat-value" style="color:var(--success); font-weight:700;">
+            ${formatRupiah(s.total_trading_revenue - s.total_expenses_trading)}
+          </div>
+          <div class="stat-sub">Net Profit Trading</div>
+        </div>
+        <div class="stat-card" style="background:var(--bg2); border:1px solid var(--accent)">
+          <div class="stat-label">Laba Bersih Konsolidasi</div>
+          <div class="stat-value" style="color:var(--accent); font-size:18px;">${formatRupiah(s.net_profit)}</div>
+          <div class="stat-sub">Total Keuntungan Akhir</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderRecentOrders() {
+    const tbody = document.getElementById('recentOrders');
+    if (!allBatches.length) {
+      tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state"><p>Belum ada data</p></div></td></tr>`;
+      document.getElementById('paginationControls').style.display = 'none';
+      return;
+    }
+
+    const totalPages = Math.ceil(allBatches.length / perPage);
+    if (currentPage > totalPages) currentPage = totalPages;
+    if (currentPage < 1) currentPage = 1;
+
+    document.getElementById('paginationControls').style.display = totalPages > 1 ? 'flex' : 'none';
+    document.getElementById('pageInfo').textContent = `Halaman ${currentPage} dari ${totalPages}`;
+    document.getElementById('btnPrev').disabled = currentPage === 1;
+    document.getElementById('btnNext').disabled = currentPage === totalPages;
+
+    const start = (currentPage - 1) * perPage;
+    const end = start + perPage;
+    const paginated = allBatches.slice(start, end);
+
+    tbody.innerHTML = paginated.map(o => `
+      <tr>
+        <td><strong>${o.name_purchase_order || '-'}</strong></td>
+        <td>${formatDate(o.date_purchase_order)}</td>
+        <td>${formatRupiah(o.total_biaya_beli)}</td>
+        <td>${formatRupiah(o.total_pendapatan_jual)}</td>
+        <td style="color:var(--danger)">${formatRupiah(o.total_pengeluaran_terkait)}</td>
+        <td style="color: ${o.net_profit >= 0 ? 'var(--accent)' : 'var(--danger)'}; font-weight: 600;">
+          ${formatRupiah(o.net_profit)}
+        </td>
+        <td style="color: ${o.shrinkage_weight > 0 ? 'var(--danger)' : 'var(--accent)'}">
+          ${Number(o.shrinkage_weight || 0).toLocaleString('id-ID')} kg
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  window.changePage = function(delta) {
+    currentPage += delta;
+    renderRecentOrders();
+  }
+
+  function renderPartners(data) {
+    const sBody = document.getElementById('topSuppliers');
+    const bBody = document.getElementById('topBuyers');
+
+    const topSup = data.top_suppliers || [];
+    const topBuy = data.top_buyers || [];
+
+    if (!topSup.length) {
+      sBody.innerHTML = `<tr><td colspan="3"><div class="empty-state"><p>Belum ada data</p></div></td></tr>`;
+    } else {
+      sBody.innerHTML = topSup.map(s => `
+        <tr>
+          <td>${s.name_contact}</td>
+          <td>${Number(s.total_weight_supplied || 0).toLocaleString('id-ID')} kg</td>
+          <td>${formatRupiah(s.total_value_supplied)}</td>
+        </tr>
+      `).join('');
+    }
+
+    if (!topBuy.length) {
+      bBody.innerHTML = `<tr><td colspan="2"><div class="empty-state"><p>Belum ada data</p></div></td></tr>`;
+    } else {
+      bBody.innerHTML = topBuy.map(b => `
+        <tr>
+          <td>${b.name_contact}</td>
+          <td>${formatRupiah(b.total_value)}</td>
+        </tr>
+      `).join('');
+    }
+  }
+
+  function renderCharts(data) {
+    const labels = data.labels || MONTHS.slice(0, new Date().getMonth() + 1);
+    const sales  = data.sales  || Array(labels.length).fill(0);
+    const purcs  = data.purchases || Array(labels.length).fill(0);
+
+    const chartDefaults = {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: '#7b84a3', font: { size: 11 } } } },
+    };
+
+    new Chart(document.getElementById('chartSalePurchase'), {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [
+          { label: 'Penjualan', data: sales,  backgroundColor: 'rgba(0,229,160,0.7)', borderRadius: 6 },
+          { label: 'Pembelian', data: purcs,  backgroundColor: 'rgba(0,153,255,0.7)', borderRadius: 6 },
+        ]
+      },
+      options: {
+        ...chartDefaults,
+        scales: {
+          x: { ticks: { color:'#7b84a3' }, grid: { color:'rgba(42,48,80,0.5)' } },
+          y: { ticks: { color:'#7b84a3' }, grid: { color:'rgba(42,48,80,0.5)' } },
+        }
+      }
+    });
+
+    new Chart(document.getElementById('chartWeight'), {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [{
+          label: 'Berat (kg)',
+          data: data.weights || sales.map(v => v * 0.001),
+          borderColor: 'var(--accent)',
+          backgroundColor: 'rgba(0,229,160,0.1)',
+          fill: true, tension: 0.4,
+          pointBackgroundColor: 'var(--accent)',
+        }]
+      },
+      options: {
+        ...chartDefaults,
+        scales: {
+          x: { ticks: { color:'#7b84a3' }, grid: { color:'rgba(42,48,80,0.5)' } },
+          y: { ticks: { color:'#7b84a3' }, grid: { color:'rgba(42,48,80,0.5)' } },
+        }
+      }
+    });
+  }
+
+  loadDashboard();
+</script>
+</body>
+</html>

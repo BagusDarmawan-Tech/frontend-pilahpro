@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Pengeluaran — PlastikPro</title>
+  <link rel="stylesheet" href="../css/style.css"/>
+</head>
+<body>
+<div id="sidebarContainer"></div>
+
+<div class="main">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="hamburger" onclick="openSidebar()">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+      <span class="topbar-title">Pengeluaran</span>
+    </div>
+    <button class="btn btn-primary btn-sm" onclick="openModal()">+ Tambah</button>
+  </header>
+
+  <div class="page-content">
+    <!-- Search -->
+    <div style="margin-bottom:16px">
+      <input id="searchInput" class="form-control" placeholder="Cari pengeluaran..." oninput="filterData()" style="max-width:320px"/>
+    </div>
+
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Nama Pengeluaran</th>
+              <th>Nominal</th>
+              <th>Catatan</th>
+              <th>Ref. Transaksi</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody">
+            <tr><td colspan="6"><div class="loading"><div class="spinner"></div><p>Memuat data...</p></div></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL -->
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title" id="modalTitle">Tambah Pengeluaran</span>
+      <button class="btn-close" onclick="closeModal()">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="editId"/>
+      <div class="form-group">
+        <label class="form-label">Nama Pengeluaran</label>
+        <input id="name_expense" class="form-control" placeholder="Contoh: Listrik, Gaji, dll"/>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Nominal (Rp)</label>
+        <input id="price_expense" class="form-control" placeholder="0" type="number"/>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Catatan</label>
+        <textarea id="note_expense" class="form-control" rows="2" placeholder="Catatan tambahan"></textarea>
+      </div>
+      
+      <div class="nav-label" style="margin:16px 0 8px; font-size:11px; text-transform:uppercase; letter-spacing:1px; color:var(--text-muted)">Hubungkan ke Transaksi (Opsional)</div>
+      
+      <div class="form-group">
+        <label class="form-label">Purchase Order</label>
+        <select id="id_purchase_order" class="form-control">
+          <option value="">— Tidak ada —</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Sale Product</label>
+        <select id="id_sale_product" class="form-control">
+          <option value="">— Tidak ada —</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Trading</label>
+        <select id="id_trading" class="form-control">
+          <option value="">— Tidak ada —</option>
+        </select>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal()">Batal</button>
+      <button class="btn btn-primary" id="btnSave" onclick="save()">Simpan</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="../js/config.js"></script>
+<script src="../js/auth.js"></script>
+<script>
+  loadSidebar('expenses');
+  let data = [], filtered = [];
+  let poList = [], saleList = [], tradingList = [];
+
+  async function load() {
+    try {
+      const [expenseRes, poRes, saleRes, tradingRes] = await Promise.all([
+        $get(API.expenses),
+        $get(API.purchaseOrders),
+        $get(API.saleProducts),
+        $get(API.tradings),
+      ]);
+      
+      data = expenseRes.data || expenseRes || [];
+      poList = poRes.data || poRes || [];
+      saleList = saleRes.data || saleRes || [];
+      tradingList = tradingRes.data || tradingRes || [];
+      
+      filtered = [...data];
+      render();
+      populateSelects();
+    } catch (e) {
+      console.error('Load Error:', e);
+      toast('Gagal memuat data: ' + getErrorMessage(e), 'error');
+    }
+  }
+
+  function render() {
+    const tbody = document.getElementById('tableBody');
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state"><p>Tidak ada data pengeluaran</p></div></td></tr>`;
+      return;
+    }
+    tbody.innerHTML = filtered.map((item, i) => {
+      let ref = '-';
+      if (item.purchase) ref = `<span class="badge badge-info">PO: ${item.purchase.name_purchase_order}</span>`;
+      else if (item.sale) ref = `<span class="badge badge-success">Sale: ${item.sale.name_sale_product}</span>`;
+      else if (item.trading) ref = `<span class="badge badge-warning">Trading: ${item.trading.name_trading}</span>`;
+
+      return `
+        <tr>
+          <td style="color:var(--text-muted)">${i + 1}</td>
+          <td><div style="font-weight:600">${item.name_expense}</div></td>
+          <td style="color:var(--danger); font-weight:600">${formatRupiah(item.price_expense)}</td>
+          <td style="font-size:12px;color:var(--text-muted)">${item.note_expense || '-'}</td>
+          <td>${ref}</td>
+          <td>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-secondary btn-sm btn-icon" onclick="edit(${item.id})">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              </button>
+              <button class="btn btn-danger btn-sm btn-icon" onclick="del(${item.id})">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+              </button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function filterData() {
+    const q = document.getElementById('searchInput').value.toLowerCase();
+    filtered = data.filter(d => d.name_expense.toLowerCase().includes(q));
+    render();
+  }
+
+  function populateSelects() {
+    const poSel = document.getElementById('id_purchase_order');
+    const saleSel = document.getElementById('id_sale_product');
+    const tradingSel = document.getElementById('id_trading');
+
+    poSel.innerHTML = `<option value="">— Tidak ada —</option>` + 
+      poList.map(p => `<option value="${p.id}">${p.name_purchase_order}</option>`).join('');
+    
+    saleSel.innerHTML = `<option value="">— Tidak ada —</option>` + 
+      saleList.map(s => `<option value="${s.id}">${s.name_sale_product}</option>`).join('');
+      
+    tradingSel.innerHTML = `<option value="">— Tidak ada —</option>` + 
+      tradingList.map(t => `<option value="${t.id}">${t.name_trading}</option>`).join('');
+  }
+
+  function openModal(item = null) {
+    document.getElementById('editId').value = item?.id || '';
+    document.getElementById('name_expense').value = item?.name_expense || '';
+    document.getElementById('price_expense').value = item?.price_expense || '';
+    document.getElementById('note_expense').value = item?.note_expense || '';
+    document.getElementById('id_purchase_order').value = item?.id_purchase_order || '';
+    document.getElementById('id_sale_product').value = item?.id_sale_product || '';
+    document.getElementById('id_trading').value = item?.id_trading || '';
+    
+    document.getElementById('modalTitle').textContent = item ? 'Edit Pengeluaran' : 'Tambah Pengeluaran';
+    document.getElementById('modalOverlay').classList.add('open');
+  }
+
+  function closeModal() { document.getElementById('modalOverlay').classList.remove('open'); }
+
+  function edit(id) {
+    const item = data.find(d => d.id === id);
+    if (item) openModal(item);
+  }
+
+  async function save() {
+    const id = document.getElementById('editId').value;
+    const body = {
+      name_expense:      document.getElementById('name_expense').value.trim(),
+      price_expense:     parseInt(document.getElementById('price_expense').value) || 0,
+      note_expense:      document.getElementById('note_expense').value.trim(),
+      id_purchase_order: document.getElementById('id_purchase_order').value || null,
+      id_sale_product:   document.getElementById('id_sale_product').value || null,
+      id_trading:        document.getElementById('id_trading').value || null,
+    };
+
+    if (!body.name_expense) { toast('Nama pengeluaran wajib diisi', 'error'); return; }
+    if (body.price_expense <= 0) { toast('Nominal harus lebih dari 0', 'error'); return; }
+
+    const btn = document.getElementById('btnSave');
+    btn.disabled = true; btn.textContent = 'Menyimpan...';
+    
+    try {
+      if (id) await $patch(`${API.expense}/${id}`, body);
+      else    await $post(API.expense, body);
+      
+      toast(id ? 'Pengeluaran berhasil diupdate' : 'Pengeluaran berhasil ditambah');
+      closeModal(); 
+      load();
+    } catch (e) {
+      toast(getErrorMessage(e), 'error');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Simpan';
+    }
+  }
+
+  async function del(id) {
+    if (!confirm('Yakin ingin menghapus pengeluaran ini?')) return;
+    try {
+      await $delete(`${API.expense}/${id}`);
+      toast('Pengeluaran berhasil dihapus');
+      load();
+    } catch (e) { 
+      toast(getErrorMessage(e), 'error'); 
+    }
+  }
+
+  load();
+</script>
+</body>
+</html>
